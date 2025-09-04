@@ -1,0 +1,343 @@
+' === Helper: Variasi nama bulan (Indo + Eng + Singkatan) ===
+Function GetBulanVariasi(ByVal tgl As Date) As Variant
+    Dim bulanList As Variant
+    Dim bulan As Integer
+    
+    bulan = Month(tgl)
+    
+    bulanList = Array( _
+        Array("Januari", "January", "Jan"), _
+        Array("Februari", "February", "Feb"), _
+        Array("Maret", "March", "Mar"), _
+        Array("April", "Apr"), _
+        Array("Mei", "May"), _
+        Array("Juni", "June", "Jun"), _
+        Array("Juli", "July", "Jul"), _
+        Array("Agustus", "August", "Agu", "Aug"), _
+        Array("September", "September", "Sept", "Sep"), _
+        Array("Oktober", "October", "Okt", "Oct"), _
+        Array("November", "Nov"), _
+        Array("Desember", "December", "Des", "Dec") _
+    )
+    
+    GetBulanVariasi = bulanList(bulan - 1)
+End Function
+
+
+Function GetRefFractPTRFile(ByVal tahun As Integer, ByVal bulan As Integer) As String
+    Dim akhirBulan As Date, tgl As Date
+    Dim bulanVar As Variant, b As Variant, v As Variant
+    Dim folderName As String, basePath As String
+    Dim fullPath As String, fName As String
+    
+    ' Cari akhir bulan dari input
+    akhirBulan = WorksheetFunction.EoMonth(DateSerial(tahun, bulan, 1), 0)
+    
+    ' Ambil variasi nama bulan sesuai input bulan
+    bulanVar = GetBulanVariasi(akhirBulan)
+    
+    Debug.Print "=== MULAI Cari File Ref Fract PTR ==="
+    Debug.Print "Target bulan: " & bulan & " - " & tahun
+    Debug.Print "Variasi bulan dicoba: " & Join(bulanVar, ", ")
+    
+    ' Loop mundur dari akhir bulan ? ke awal
+    For tgl = akhirBulan To DateSerial(tahun, bulan, 1) Step -1
+        Debug.Print "Cek tanggal folder: " & Format(tgl, "dd")
+        
+        ' Loop variasi nama bulan untuk folder
+        For Each b In bulanVar
+            folderName = Format(bulan, "00") & ". " & b
+            basePath = "Z:\Process Engineering\A. Document Share\Daily Report\" & _
+                       tahun & "\" & folderName & "\" & Format(tgl, "dd") & "\Lap Produksi\"
+            
+            Debug.Print "  Cek folder: " & basePath
+            If Dir(basePath, vbDirectory) <> "" Then
+                
+                ' Loop semua file di folder tsb
+                fName = Dir(basePath & "*.xls*")
+                Do While fName <> ""
+                    Debug.Print "    Temu file: " & fName
+                    
+                    ' Cek semua variasi bulan dalam nama file
+                    For Each v In bulanVar
+                        Debug.Print "      Coba pola: *Ref Fract PTR Production Report*" & v & "*" & tahun & " (HO)*"
+                        
+                If (InStr(1, fName, "Ref", vbTextCompare) > 0) _
+                   And ((InStr(1, fName, "Fract", vbTextCompare) > 0) Or (InStr(1, fName, "PTR", vbTextCompare) > 0)) _
+                   And (InStr(1, fName, "Production Report", vbTextCompare) > 0) _
+                   And (InStr(1, fName, v, vbTextCompare) > 0) _
+                   And (InStr(1, fName, CStr(tahun), vbTextCompare) > 0) _
+                   And (InStr(1, fName, "(HO)", vbTextCompare) > 0) Then
+                       
+                       fullPath = basePath & fName
+                       Debug.Print ">>> File DITEMUKAN: " & fullPath
+                       GetRefFractPTRFile = fullPath
+                       Debug.Print "=== SELESAI Cari File Ref Fract PTR ==="
+                       Exit Function
+                End If
+
+                    Next v
+                    fName = Dir() ' next file
+                Loop
+            End If
+        Next b
+    Next tgl
+    
+    ' Kalau tetap tidak ketemu
+    Debug.Print ">>> File TIDAK ditemukan!"
+    MsgBox "File tidak ditemukan untuk variasi bulan: " & Join(bulanVar, "/") & " " & tahun, vbExclamation
+    GetRefFractPTRFile = ""
+    
+    Debug.Print "=== SELESAI Cari File Ref Fract PTR ==="
+End Function
+
+
+' === Contoh test ===
+Sub TesGetRefFractPTRFile()
+    Dim filePath As String
+    filePath = GetRefFractPTRFile(2025, 4) ' September 2025
+    If filePath <> "" Then
+        MsgBox "File ditemukan: " & filePath
+    End If
+End Sub
+
+
+
+    
+' ------------------ REFINERY & PTR ------------------
+Sub GenerateRefReportPart(filePath As String, sheetSource As String, plantLabel As String, wsTarget As Worksheet, row As Long, targetDay As Integer)
+    Dim wb As Workbook, ws As Worksheet
+    Dim lastRow As Long, i As Long
+    Dim matchingRows As Collection
+    Dim mergeVal As Variant
+    Dim rowCPO As Double
+    Dim downtimeText As String
+    Dim r As Variant
+    Dim arrQ As Variant   ' Array variant untuk setiap quality
+    
+    Debug.Print ">>> [Start] GenerateRefReportPart"
+    Debug.Print "File=" & filePath & " | Sheet=" & sheetSource & " | Plant=" & plantLabel & " | TargetDay=" & targetDay
+    
+    Set wb = Workbooks.Open(filePath, ReadOnly:=True)
+    Set ws = wb.Sheets(sheetSource)
+    
+    lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).row
+    Debug.Print "LastRow=" & lastRow
+    
+    Set matchingRows = New Collection
+    Dim isEndOfMonth As Boolean
+    isEndOfMonth = (Day(Date) = Day(DateSerial(Year(Date), Month(Date) + 1, 0)))
+    Debug.Print "isEndOfMonth=" & isEndOfMonth
+    
+    ' Cari baris sesuai tanggal
+    For i = 10 To lastRow
+        If ws.Cells(i, 1).MergeCells Then
+            mergeVal = ws.Cells(i, 1).MergeArea.Cells(1, 1).Value
+        Else
+            mergeVal = ws.Cells(i, 1).Value
+        End If
+    
+        If mergeVal = targetDay Then
+            If isEndOfMonth Then
+                If i >= 150 Then matchingRows.Add i
+            Else
+                matchingRows.Add i
+            End If
+        End If
+    Next i
+    
+    Debug.Print "MatchingRows found=" & matchingRows.Count
+    
+    If matchingRows.Count = 0 Then
+        wsTarget.Cells(row, 1).Value = plantLabel & " - Tanggal tidak ditemukan"
+        row = row + 2
+        wb.Close False
+        Exit Sub
+    End If
+    
+    ' Dictionary untuk simpan data per Quality
+    Dim qualityDict As Object
+    Set qualityDict = CreateObject("Scripting.Dictionary")
+    
+    ' Loop data harian
+    For Each r In matchingRows
+        Dim q As String
+        q = Trim(ws.Cells(r, 3).Value) ' Kolom C = Quality
+        If q = "" Then q = "UNKNOWN"
+        
+        ' Inisialisasi array agregasi jika belum ada
+        If Not qualityDict.Exists(q) Then
+            qualityDict.Add q, Array(0#, 0#, 0#, 0#, 0#, 0#, 0#, 0#, 0#, 0#)
+        End If
+        
+        arrQ = qualityDict(q) ' ambil array ke variant lokal
+        
+        rowCPO = SafeGetVal(ws, CLng(r), "input", "kg", 8, 9)
+        
+        arrQ(0) = arrQ(0) + rowCPO
+        arrQ(1) = arrQ(1) + SafeGetVal(ws, CLng(r), "rbd output", "kg", 8, 9)
+        arrQ(2) = arrQ(2) + SafeGetVal(ws, CLng(r), "pfad output", "kg", 8, 9)
+        
+        arrQ(3) = arrQ(3) + rowCPO * SafeGetVal(ws, CLng(r), "steam", "kg/mt", 8, 9)
+        arrQ(4) = arrQ(4) + rowCPO * SafeGetVal(ws, CLng(r), "electricity", "kwh/mt", 8, 9)
+        arrQ(5) = arrQ(5) + rowCPO * SafeGetVal(ws, CLng(r), "bleaching earth", "%", 8, 9)
+        arrQ(6) = arrQ(6) + rowCPO * SafeGetVal(ws, CLng(r), "phosphoric acid", "%", 8, 9)
+        arrQ(7) = arrQ(7) + rowCPO * SafeGetVal(ws, CLng(r), "input", "ffa", 8, 9)
+        arrQ(8) = arrQ(8) + rowCPO * SafeGetVal(ws, CLng(r), "rbd output", "%ffa", 8, 9)
+        arrQ(9) = arrQ(9) + rowCPO * SafeGetVal(ws, CLng(r), "rbd output", "col", 8, 9)
+        
+        qualityDict(q) = arrQ  ' simpan balik ke dictionary (harus ada!)
+        
+        Debug.Print "Row=" & r & " | Q=" & q & " | CPO=" & rowCPO
+        
+        ' Kumpulkan downtime text
+        Dim currentDT As String
+        currentDT = GetTextVal(ws, CLng(r), "downtime", "keterangan", 8, 9)
+        If Trim(currentDT) <> "" Then
+            downtimeText = downtimeText & vbCrLf & currentDT
+        End If
+    Next r
+    
+    wb.Close False
+    Debug.Print ">>> File closed"
+    
+    ' === Tulis hasil ke wsTarget per Quality ===
+    Dim key As Variant
+    For Each key In qualityDict.keys
+        arrQ = qualityDict(key)
+        
+        Debug.Print "Output | Plant=" & plantLabel & " | Quality=" & key & _
+                    " | TotalCPO=" & arrQ(0) & " | RBD=" & arrQ(1) & " | PFAD=" & arrQ(2)
+        
+        wsTarget.Cells(row, 1).Value = plantLabel
+        wsTarget.Cells(row, 2).Value = key
+        wsTarget.Cells(row, 3).Value = arrQ(0) ' CPO
+        wsTarget.Cells(row, 4).Value = arrQ(1) ' RBD
+        wsTarget.Cells(row, 5).Value = arrQ(2) ' PFAD
+        wsTarget.Cells(row, 6).Value = arrQ(3) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' Steam per MT
+        wsTarget.Cells(row, 7).Value = arrQ(4) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' Elec per MT
+        wsTarget.Cells(row, 8).Value = arrQ(5) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' BE %
+        wsTarget.Cells(row, 9).Value = arrQ(6) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' PA %
+        wsTarget.Cells(row, 10).Value = arrQ(7) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' Input FFA
+        wsTarget.Cells(row, 11).Value = arrQ(8) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' RBD FFA
+        wsTarget.Cells(row, 12).Value = arrQ(9) / IIf(arrQ(0) = 0, 1, arrQ(0)) ' RBD Col
+        row = row + 1
+    Next key
+    
+    ' Tambah catatan downtime
+    If Trim(downtimeText) <> "" Then
+        wsTarget.Cells(row, 1).Value = plantLabel & " - Downtime:"
+        wsTarget.Cells(row, 2).Value = downtimeText
+        row = row + 2
+    End If
+    
+    Debug.Print ">>> [Finish] GenerateRefReportPart"
+End Sub
+
+
+
+
+    
+  
+    
+    
+    
+    Function GetMatchingRowsByDate(ws As Worksheet, targetDate As Date) As Collection
+        Dim i As Long, lastRow As Long
+        Dim valDate As Variant, mergeVal As Variant
+        Dim isEndOfMonth As Boolean, isStartOfMonth As Boolean
+        Dim matches As New Collection
+    
+        lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).row
+        isEndOfMonth = (Day(Date) = Day(DateSerial(Year(Date), Month(Date) + 1, 0)))
+        isStartOfMonth = (Day(Date) = 1)
+    
+        For i = 10 To lastRow
+            If ws.Cells(i, 1).MergeCells Then
+                mergeVal = ws.Cells(i, 1).MergeArea.Cells(1, 1).Value
+            Else
+                mergeVal = ws.Cells(i, 1).Value
+            End If
+    
+            If IsDate(mergeVal) Then
+                valDate = DateValue(mergeVal)
+                If valDate = targetDate Then
+                    If isEndOfMonth And i >= 150 Then
+                        matches.Add i
+                    ElseIf Not isEndOfMonth Then
+                        matches.Add i
+                    End If
+                End If
+            End If
+        Next i
+    
+        Set GetMatchingRowsByDate = matches
+    End Function
+    
+    
+    
+    ' ------------------ UTIL ------------------
+    Function GetCellVal(ws As Worksheet, row As Long, h1Text As String, h2Text As String, h1Row As Long, h2Row As Long) As Double
+        Dim lastCol As Long, col As Long, h1 As String, h2 As String
+        lastCol = ws.Cells(h1Row, ws.Columns.Count).End(xlToLeft).Column
+        For col = 2 To lastCol
+            h1 = LCase(Trim(ws.Cells(h1Row, col).MergeArea.Cells(1, 1).Value))
+            h2 = LCase(Trim(ws.Cells(h2Row, col).Value))
+            If h1 = LCase(h1Text) And h2 = LCase(h2Text) Then
+                GetCellVal = ws.Cells(row, col).Value
+                Exit Function
+            End If
+        Next col
+        GetCellVal = 0
+    End Function
+    
+    Function GetTextVal(ws As Worksheet, row As Long, h1Text As String, h2Text As String, h1Row As Long, h2Row As Long) As String
+        Dim lastCol As Long, col As Long, h1 As String, h2 As String
+        lastCol = ws.Cells(h1Row, ws.Columns.Count).End(xlToLeft).Column
+        For col = 2 To lastCol
+            h1 = LCase(Trim(ws.Cells(h1Row, col).MergeArea.Cells(1, 1).Value))
+            h2 = LCase(Trim(ws.Cells(h2Row, col).Value))
+            If h1 = LCase(h1Text) And h2 = LCase(h2Text) Then
+                GetTextVal = CStr(ws.Cells(row, col).Value)
+                Exit Function
+            End If
+        Next col
+        GetTextVal = ""
+    End Function
+    
+
+ 
+    
+    
+   
+    ' ==== Fungsi pembagian aman ====
+Function SafeDiv(numerator As Double, denominator As Double) As Double
+        If denominator = 0 Or IsError(denominator) Or IsError(numerator) _
+           Or IsEmpty(denominator) Or IsEmpty(numerator) _
+           Or Not IsNumeric(denominator) Or Not IsNumeric(numerator) Then
+            SafeDiv = 0
+        Else
+            SafeDiv = numerator / denominator
+        End If
+    End Function
+    
+    ' ==== Fungsi ambil angka aman ====
+    Private Function SafeGetVal(ws As Worksheet, rowNum As Long, header1 As String, header2 As String, _
+                                headerRow1 As Long, headerRow2 As Long) As Double
+        Dim val As Variant
+        On Error Resume Next
+        val = GetCellVal(ws, rowNum, header1, header2, headerRow1, headerRow2)
+        On Error GoTo 0
+        
+        If IsError(val) Or IsEmpty(val) Or Not IsNumeric(val) Then
+            SafeGetVal = 0
+        Else
+            SafeGetVal = CDbl(val)
+        End If
+    End Function
+    
+    
+    
+    
+    
+
